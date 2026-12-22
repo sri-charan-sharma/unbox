@@ -1,8 +1,9 @@
-"""User-isolated in-memory store for ingested repository contexts and learning progress."""
+"""User-isolated SQLite store for ingested repository contexts and learning progress."""
 
 from datetime import datetime, timezone
 import uuid
 
+from app.core.database import SQLiteDatabase, db as default_db
 from app.models.ingestion import RepoIngestResponse
 from app.models.learning import (
     DifficultyLevel,
@@ -14,17 +15,8 @@ from app.models.learning import (
 class RepoContextStore:
     """Stores ingested repository data and learning progress isolated by user ID."""
 
-    def __init__(self) -> None:
-        self._repos: dict[tuple[int, str], RepoIngestResponse] = {}
-        self._learning_paths: dict[
-            tuple[int, str, DifficultyLevel], LearningPathResponse
-        ] = {}
-        self._completed_lessons: dict[
-            tuple[int, str, DifficultyLevel], set[str]
-        ] = {}
-        self._saved_paths: dict[
-            tuple[int, str], tuple[SavedLearningPathSummary, LearningPathResponse]
-        ] = {}
+    def __init__(self, database: SQLiteDatabase | None = None) -> None:
+        self._db = database or default_db
 
     @staticmethod
     def build_repository_id(owner: str, name: str, branch: str) -> str:
@@ -34,13 +26,29 @@ class RepoContextStore:
         repo_id = self.build_repository_id(
             repo_data.owner, repo_data.name, repo_data.branch
         )
-        self._repos[(user_id, repo_id)] = repo_data
+        now = datetime.now(timezone.utc).isoformat()
+        self._db.execute(
+            """
+            INSERT INTO ingested_repos (user_id, repository_id, payload_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, repository_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, repo_id, repo_data.model_dump_json(), now),
+        )
         return repo_id
 
     def get_repository(
         self, user_id: int, repository_id: str
     ) -> RepoIngestResponse | None:
-        return self._repos.get((user_id, repository_id))
+        row = self._db.fetch_one(
+            "SELECT payload_json FROM ingested_repos WHERE user_id = ? AND repository_id = ?",
+            (user_id, repository_id),
+        )
+        if row is None:
+            return None
+        return RepoIngestResponse.model_validate_json(row["payload_json"])
 
     def save_learning_path(
         self,
@@ -50,12 +58,22 @@ class RepoContextStore:
         learning_path: LearningPathResponse,
         reset_progress: bool = False,
     ) -> None:
-        self._learning_paths[(user_id, repository_id, difficulty)] = learning_path
+        self._db.execute(
+            """
+            INSERT INTO active_learning_paths (user_id, repository_id, difficulty, payload_json)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, repository_id, difficulty) DO UPDATE SET
+                payload_json = excluded.payload_json
+            """,
+            (user_id, repository_id, difficulty, learning_path.model_dump_json()),
+        )
         if reset_progress:
-            self._completed_lessons[(user_id, repository_id, difficulty)] = set()
-        else:
-            self._completed_lessons.setdefault(
-                (user_id, repository_id, difficulty), set()
+            self._db.execute(
+                """
+                DELETE FROM completed_lessons
+                WHERE user_id = ? AND repository_id = ? AND difficulty = ?
+                """,
+                (user_id, repository_id, difficulty),
             )
 
     def get_learning_path(
@@ -64,7 +82,16 @@ class RepoContextStore:
         repository_id: str,
         difficulty: DifficultyLevel,
     ) -> LearningPathResponse | None:
-        return self._learning_paths.get((user_id, repository_id, difficulty))
+        row = self._db.fetch_one(
+            """
+            SELECT payload_json FROM active_learning_paths
+            WHERE user_id = ? AND repository_id = ? AND difficulty = ?
+            """,
+            (user_id, repository_id, difficulty),
+        )
+        if row is None:
+            return None
+        return LearningPathResponse.model_validate_json(row["payload_json"])
 
     def get_completed_lessons(
         self,
@@ -72,9 +99,14 @@ class RepoContextStore:
         repository_id: str,
         difficulty: DifficultyLevel,
     ) -> set[str]:
-        return set(
-            self._completed_lessons.get((user_id, repository_id, difficulty), set())
+        rows = self._db.fetch_all(
+            """
+            SELECT lesson_id FROM completed_lessons
+            WHERE user_id = ? AND repository_id = ? AND difficulty = ?
+            """,
+            (user_id, repository_id, difficulty),
         )
+        return {row["lesson_id"] for row in rows}
 
     def mark_lesson_completed(
         self,
@@ -83,11 +115,14 @@ class RepoContextStore:
         difficulty: DifficultyLevel,
         lesson_id: str,
     ) -> set[str]:
-        completed = self._completed_lessons.setdefault(
-            (user_id, repository_id, difficulty), set()
+        self._db.execute(
+            """
+            INSERT OR IGNORE INTO completed_lessons (user_id, repository_id, difficulty, lesson_id)
+            VALUES (?, ?, ?, ?)
+            """,
+            (user_id, repository_id, difficulty, lesson_id),
         )
-        completed.add(lesson_id)
-        return set(completed)
+        return self.get_completed_lessons(user_id, repository_id, difficulty)
 
     def archive_learning_path(
         self,
@@ -96,7 +131,7 @@ class RepoContextStore:
         difficulty: DifficultyLevel,
         title: str | None = None,
     ) -> SavedLearningPathSummary | None:
-        active = self._learning_paths.get((user_id, repository_id, difficulty))
+        active = self.get_learning_path(user_id, repository_id, difficulty)
         if active is None:
             return None
 
@@ -109,59 +144,102 @@ class RepoContextStore:
         clean_title = (title or "").strip() or (
             f"{snapshot.repository} ({difficulty.capitalize()})"
         )
+        saved_at = datetime.now(timezone.utc).isoformat()
         summary = SavedLearningPathSummary(
             id=saved_id,
             title=clean_title,
             repository_id=repository_id,
             repository=snapshot.repository,
             difficulty=difficulty,
-            saved_at=datetime.now(timezone.utc).isoformat(),
+            saved_at=saved_at,
             module_count=len(snapshot.modules),
             lesson_count=lesson_count,
             completed_count=len(completed),
         )
-        self._saved_paths[(user_id, saved_id)] = (summary, snapshot)
+        self._db.execute(
+            """
+            INSERT INTO saved_learning_paths (user_id, saved_id, repository_id, summary_json, payload_json, saved_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                saved_id,
+                repository_id,
+                summary.model_dump_json(),
+                snapshot.model_dump_json(),
+                saved_at,
+            ),
+        )
         return summary
 
     def list_saved_paths(
         self, user_id: int, repository_id: str | None = None
     ) -> list[SavedLearningPathSummary]:
-        items = [
-            summary
-            for (uid, _), (summary, _) in self._saved_paths.items()
-            if uid == user_id
-            and (repository_id is None or summary.repository_id == repository_id)
-        ]
-        return sorted(items, key=lambda s: s.saved_at, reverse=True)
+        if repository_id is None:
+            rows = self._db.fetch_all(
+                "SELECT summary_json FROM saved_learning_paths WHERE user_id = ? ORDER BY saved_at DESC",
+                (user_id,),
+            )
+        else:
+            rows = self._db.fetch_all(
+                """
+                SELECT summary_json FROM saved_learning_paths
+                WHERE user_id = ? AND repository_id = ?
+                ORDER BY saved_at DESC
+                """,
+                (user_id, repository_id),
+            )
+        return [SavedLearningPathSummary.model_validate_json(r["summary_json"]) for r in rows]
 
     def load_saved_path(
         self, user_id: int, saved_id: str
     ) -> LearningPathResponse | None:
-        entry = self._saved_paths.get((user_id, saved_id))
-        if entry is None:
+        row = self._db.fetch_one(
+            """
+            SELECT summary_json, payload_json FROM saved_learning_paths
+            WHERE user_id = ? AND saved_id = ?
+            """,
+            (user_id, saved_id),
+        )
+        if row is None:
             return None
-        summary, snapshot = entry
-        restored = snapshot.model_copy(deep=True)
-        self._learning_paths[
-            (user_id, summary.repository_id, summary.difficulty)
-        ] = restored
-        self._completed_lessons[
-            (user_id, summary.repository_id, summary.difficulty)
-        ] = set(restored.completed_lesson_ids)
+        summary = SavedLearningPathSummary.model_validate_json(row["summary_json"])
+        restored = LearningPathResponse.model_validate_json(row["payload_json"])
+        self.save_learning_path(
+            user_id,
+            summary.repository_id,
+            summary.difficulty,
+            restored,
+            reset_progress=True,
+        )
+        for lid in restored.completed_lesson_ids:
+            self.mark_lesson_completed(
+                user_id, summary.repository_id, summary.difficulty, lid
+            )
         return restored
 
     def delete_saved_path(self, user_id: int, saved_id: str) -> bool:
-        return self._saved_paths.pop((user_id, saved_id), None) is not None
+        existing = self._db.fetch_one(
+            "SELECT 1 FROM saved_learning_paths WHERE user_id = ? AND saved_id = ?",
+            (user_id, saved_id),
+        )
+        if existing is None:
+            return False
+        self._db.execute(
+            "DELETE FROM saved_learning_paths WHERE user_id = ? AND saved_id = ?",
+            (user_id, saved_id),
+        )
+        return True
 
     def delete_user_repositories(self, user_id: int) -> None:
-        for k in [k for k in self._repos if k[0] == user_id]:
-            del self._repos[k]
-        for k in [k for k in self._learning_paths if k[0] == user_id]:
-            del self._learning_paths[k]
-        for k in [k for k in self._completed_lessons if k[0] == user_id]:
-            del self._completed_lessons[k]
-        for k in [k for k in self._saved_paths if k[0] == user_id]:
-            del self._saved_paths[k]
+        self._db.execute("DELETE FROM ingested_repos WHERE user_id = ?", (user_id,))
+        self._db.execute(
+            "DELETE FROM active_learning_paths WHERE user_id = ?", (user_id,)
+        )
+        self._db.execute("DELETE FROM completed_lessons WHERE user_id = ?", (user_id,))
+        self._db.execute(
+            "DELETE FROM saved_learning_paths WHERE user_id = ?", (user_id,)
+        )
 
 
 repo_context_store = RepoContextStore()

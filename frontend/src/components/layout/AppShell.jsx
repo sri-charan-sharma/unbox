@@ -7,6 +7,7 @@ const WORKSPACE_NAV = [
   { id: "architecture", label: "Architecture" },
   { id: "qa", label: "AI Codebase Q&A" },
   { id: "learning", label: "Learning Path" },
+  { id: "interview", label: "Interview Prep" },
 ];
 
 export function AppShell({

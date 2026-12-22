@@ -134,19 +134,25 @@ def detect_role(
     """Infer whether a file belongs to frontend, backend, shared, or unknown."""
     lower_path = path.lower()
     parts = set(PurePosixPath(lower_path).parts)
+    lower_ext = extension.lower()
 
     if parts & {"frontend", "client", "web", "ui", "pages", "components", "hooks"}:
         return "frontend"
-    if parts & {"backend", "server", "api", "analyzers", "models", "services"}:
+    if parts & {"backend", "server", "api", "analyzers", "models"}:
         return "backend"
 
-    if extension.lower() in FRONTEND_EXTENSIONS:
+    if lower_ext in FRONTEND_EXTENSIONS:
         return "frontend"
 
     lower_imports = {imp.lower() for imp in imports}
     if any(pkg in lower_imports for pkg in ("react", "react-dom", "vue", "svelte", "next")):
         return "frontend"
     if any(pkg in lower_imports for pkg in ("fastapi", "flask", "django", "uvicorn", "starlette", "express")):
+        return "backend"
+
+    if "services" in parts:
+        if lower_ext in {".js", ".mjs", ".cjs", ".ts"} and not (parts & {"backend", "server"}):
+            return "frontend"
         return "backend"
 
     if language in BACKEND_LANGUAGES:

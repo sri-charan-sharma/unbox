@@ -232,6 +232,74 @@ export async function deleteSavedLearningPath(savedId) {
   return response.json();
 }
 
+export async function generateInterviewQuestions({
+  repositoryId,
+  difficulty = "intermediate",
+}) {
+  const response = await fetch(`${API_BASE_URL}/api/interview/generate`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      repository_id: repositoryId,
+      difficulty,
+    }),
+  });
+  if (!response.ok) {
+    let message = "Failed to generate interview questions.";
+    try {
+      const data = await response.json();
+      if (data.detail) {
+        message = data.detail;
+      }
+    } catch {
+      // Ignore JSON parse failure.
+    }
+    throw new Error(message);
+  }
+  return response.json();
+}
+
+export async function evaluateInterviewAnswer({
+  repositoryId,
+  questionId,
+  question,
+  focusFiles = [],
+  difficulty = "intermediate",
+  userAnswer,
+}) {
+  const response = await fetch(`${API_BASE_URL}/api/interview/evaluate`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      repository_id: repositoryId,
+      question_id: questionId,
+      question,
+      focus_files: focusFiles,
+      difficulty,
+      user_answer: userAnswer,
+    }),
+  });
+  if (!response.ok) {
+    let message = "Failed to evaluate your answer.";
+    try {
+      const data = await response.json();
+      if (data.detail) {
+        message = data.detail;
+      }
+    } catch {
+      // Ignore JSON parse failure.
+    }
+    throw new Error(message);
+  }
+  return response.json();
+}
+
 export async function submitKnowledgeCheck({
   repositoryId,
   difficulty = "beginner",

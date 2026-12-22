@@ -38,11 +38,11 @@
 }
 
 .lp-dot-current {
-  background: var(--accent);
+  background: var(--info);
 }
 
 .lp-dot-available {
-  background: #60a5fa;
+  background: var(--accent);
 }
 
 .lp-dot-locked {
@@ -109,10 +109,10 @@
   align-items: flex-start;
   gap: 6px;
   width: 220px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-strong);
+  padding: 14px 16px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  background: linear-gradient(180deg, var(--bg-card-top) 0%, var(--bg-card-bottom) 100%);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;

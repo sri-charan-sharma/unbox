@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useWorkspaceContext } from "../context/WorkspaceContext";
 import {
   deleteSavedLearningPath,
   fetchSavedLearningPaths,
@@ -19,33 +20,71 @@ const DIFFICULTIES = [
   { value: "advanced", label: "Advanced" },
 ];
 
+const DEFAULT_LEARNING_STATE = {
+  difficulty: "beginner",
+  learningPath: null,
+  viewMode: "map",
+  selectedModuleId: null,
+  activeLessonId: null,
+  lessonTab: "lesson",
+  showConcepts: false,
+  answers: {},
+  checkResult: null,
+  savedPaths: [],
+  savedPathsLoaded: false,
+  saveMessage: null,
+};
+
 export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
-  const [difficulty, setDifficulty] = useState("beginner");
+  const { state, activeSlice, updateRepositorySlice } = useWorkspaceContext();
+  const sliceRepoId = state.activeRepositoryId || repositoryId;
+  const learning = activeSlice?.learning || DEFAULT_LEARNING_STATE;
+
+  const {
+    difficulty,
+    learningPath,
+    viewMode,
+    selectedModuleId,
+    activeLessonId,
+    lessonTab,
+    showConcepts,
+    answers,
+    checkResult,
+    savedPaths,
+    savedPathsLoaded,
+    saveMessage,
+  } = learning;
+
+  const patchLearning = (patch) => {
+    updateRepositorySlice(sliceRepoId, {
+      learning: {
+        ...learning,
+        ...patch,
+      },
+    });
+  };
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [learningPath, setLearningPath] = useState(null);
-
-  const [viewMode, setViewMode] = useState("map");
-  const [selectedModuleId, setSelectedModuleId] = useState(null);
-  const [activeLessonId, setActiveLessonId] = useState(null);
-  const [lessonTab, setLessonTab] = useState("lesson");
-  const [showConcepts, setShowConcepts] = useState(false);
-
-  const [answers, setAnswers] = useState({});
   const [checking, setChecking] = useState(false);
-  const [checkResult, setCheckResult] = useState(null);
   const [checkError, setCheckError] = useState(null);
-
-  const [savedPaths, setSavedPaths] = useState([]);
   const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState(null);
 
   useEffect(() => {
+    if (savedPathsLoaded) {
+      return;
+    }
     let cancelled = false;
     fetchSavedLearningPaths(repositoryId)
       .then((list) => {
         if (!cancelled) {
-          setSavedPaths(Array.isArray(list) ? list : []);
+          updateRepositorySlice(sliceRepoId, {
+            learning: {
+              ...learning,
+              savedPaths: Array.isArray(list) ? list : [],
+              savedPathsLoaded: true,
+            },
+          });
         }
       })
       .catch(() => {
@@ -54,42 +93,48 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
     return () => {
       cancelled = true;
     };
-  }, [repositoryId]);
+  }, [repositoryId, sliceRepoId, savedPathsLoaded, learning, updateRepositorySlice]);
 
   const fileMap = new Map(
     (extractedFiles || []).map((file) => [file.path, file])
   );
 
-  const initializePathView = (data) => {
-    setLearningPath(data);
+  const buildInitializedPatch = (data) => {
     const firstUnlocked =
       (data.unlocked_lesson_ids && data.unlocked_lesson_ids[0]) ||
       data.modules?.[0]?.lessons?.[0]?.id ||
       null;
-    setActiveLessonId(firstUnlocked);
     const initialMod =
       (data.modules || []).find((m) =>
         (m.lessons || []).some((l) => l.id === firstUnlocked)
       ) || data.modules?.[0];
-    setSelectedModuleId(initialMod?.id || null);
-    setViewMode("map");
+    return {
+      learningPath: data,
+      activeLessonId: firstUnlocked,
+      selectedModuleId: initialMod?.id || null,
+      viewMode: "map",
+      lessonTab: "lesson",
+      checkResult: null,
+      answers: {},
+    };
   };
 
   const handleGenerate = async (targetDifficulty = difficulty) => {
     setLoading(true);
     setError(null);
-    setSaveMessage(null);
-    setCheckResult(null);
     setCheckError(null);
-    setAnswers({});
-    setLessonTab("lesson");
+    patchLearning({ saveMessage: null });
     try {
       const data = await generateLearningPath({
         repositoryId,
         difficulty: targetDifficulty,
         forceRegenerate: true,
       });
-      initializePathView(data);
+      patchLearning({
+        ...buildInitializedPatch(data),
+        difficulty: targetDifficulty,
+        saveMessage: null,
+      });
     } catch (err) {
       setError(err.message || "Unable to generate learning path.");
     } finally {
@@ -102,15 +147,16 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
       return;
     }
     setSaving(true);
-    setSaveMessage(null);
     setError(null);
     try {
       const summary = await saveLearningPath({
         repositoryId,
         difficulty,
       });
-      setSavedPaths((prev) => [summary, ...prev]);
-      setSaveMessage(`Saved "${summary.title}"`);
+      patchLearning({
+        savedPaths: [summary, ...savedPaths],
+        saveMessage: `Saved "${summary.title}"`,
+      });
     } catch (err) {
       setError(err.message || "Failed to save learning path.");
     } finally {
@@ -121,15 +167,14 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
   const handleLoadSaved = async (savedId) => {
     setLoading(true);
     setError(null);
-    setSaveMessage(null);
-    setCheckResult(null);
     setCheckError(null);
-    setAnswers({});
-    setLessonTab("lesson");
     try {
       const data = await loadSavedLearningPath(savedId);
-      setDifficulty(data.difficulty);
-      initializePathView(data);
+      patchLearning({
+        ...buildInitializedPatch(data),
+        difficulty: data.difficulty,
+        saveMessage: null,
+      });
     } catch (err) {
       setError(err.message || "Failed to load saved learning path.");
     } finally {
@@ -140,39 +185,47 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
   const handleDeleteSaved = async (savedId) => {
     try {
       await deleteSavedLearningPath(savedId);
-      setSavedPaths((prev) => prev.filter((item) => item.id !== savedId));
+      patchLearning({
+        savedPaths: savedPaths.filter((item) => item.id !== savedId),
+      });
     } catch (err) {
       setError(err.message || "Failed to delete saved learning path.");
     }
   };
 
   const handleDifficultyChange = (nextDifficulty) => {
-    setDifficulty(nextDifficulty);
-    setLearningPath(null);
-    setSelectedModuleId(null);
-    setActiveLessonId(null);
-    setViewMode("map");
-    setCheckResult(null);
-    setAnswers({});
-    setLessonTab("lesson");
+    patchLearning({
+      difficulty: nextDifficulty,
+      learningPath: null,
+      selectedModuleId: null,
+      activeLessonId: null,
+      viewMode: "map",
+      checkResult: null,
+      answers: {},
+      lessonTab: "lesson",
+    });
   };
 
   const handleOpenModule = (moduleId, lessonId) => {
-    setSelectedModuleId(moduleId);
-    setActiveLessonId(lessonId);
-    setViewMode("lesson");
-    setLessonTab("lesson");
-    setCheckResult(null);
     setCheckError(null);
-    setAnswers({});
+    patchLearning({
+      selectedModuleId: moduleId,
+      activeLessonId: lessonId,
+      viewMode: "lesson",
+      lessonTab: "lesson",
+      checkResult: null,
+      answers: {},
+    });
   };
 
   const handleSelectLesson = (lessonId) => {
-    setActiveLessonId(lessonId);
-    setLessonTab("lesson");
-    setCheckResult(null);
     setCheckError(null);
-    setAnswers({});
+    patchLearning({
+      activeLessonId: lessonId,
+      lessonTab: "lesson",
+      checkResult: null,
+      answers: {},
+    });
   };
 
   const unlockedSet = new Set(learningPath?.unlocked_lesson_ids || []);
@@ -213,16 +266,16 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
         lessonId: activeLesson.id,
         answers,
       });
-      setCheckResult(res);
-      setLearningPath((prev) =>
-        prev
+      patchLearning({
+        checkResult: res,
+        learningPath: learningPath
           ? {
-              ...prev,
+              ...learningPath,
               unlocked_lesson_ids: res.unlocked_lesson_ids,
               completed_lesson_ids: res.completed_lesson_ids,
             }
-          : prev
-      );
+          : learningPath,
+      });
     } catch (err) {
       setCheckError(err.message || "Failed to evaluate knowledge check.");
     } finally {
@@ -328,7 +381,7 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => setShowConcepts((prev) => !prev)}
+                  onClick={() => patchLearning({ showConcepts: !showConcepts })}
                 >
                   {showConcepts
                     ? "Hide Concept Map"
@@ -393,7 +446,9 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
               completedSet={completedSet}
               activeLessonId={activeLessonId}
               selectedModuleId={selectedModuleId}
-              onSelectModule={setSelectedModuleId}
+              onSelectModule={(modId) =>
+                patchLearning({ selectedModuleId: modId })
+              }
               onOpenModule={handleOpenModule}
               fileMap={fileMap}
               onSelectFile={onSelectFile}
@@ -404,16 +459,16 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
               activeLesson={activeLesson}
               activeLessonId={activeLessonId}
               lessonTab={lessonTab}
-              onSelectLessonTab={setLessonTab}
+              onSelectLessonTab={(tab) => patchLearning({ lessonTab: tab })}
               onSelectLesson={handleSelectLesson}
-              onBackToMap={() => setViewMode("map")}
+              onBackToMap={() => patchLearning({ viewMode: "map" })}
               unlockedSet={unlockedSet}
               completedSet={completedSet}
               fileMap={fileMap}
               onSelectFile={onSelectFile}
               answers={answers}
               onChangeAnswer={(qId, oIdx) =>
-                setAnswers((prev) => ({ ...prev, [qId]: oIdx }))
+                patchLearning({ answers: { ...answers, [qId]: oIdx } })
               }
               onSubmitCheck={handleSubmitCheck}
               checking={checking}

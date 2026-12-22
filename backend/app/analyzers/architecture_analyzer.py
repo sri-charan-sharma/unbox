@@ -36,6 +36,54 @@ FASTAPI_PREFIX_RE = re.compile(r"""APIRouter\([^)]*prefix\s*=\s*['"]([^'"]+)['"]
 FASTAPI_ROUTE_RE = re.compile(
     r"""@(?:app|router)\.(?:get|post|put|delete|patch)\(\s*['"]([^'"]+)['"]"""
 )
+EXPRESS_ROUTE_RE = re.compile(
+    r"""\b(?:app|router)\.(?:get|post|put|delete|patch)\(\s*['"]([^'"]+)['"]"""
+)
+SUPABASE_TABLE_RE = re.compile(r"""\.from\(\s*['"]([A-Za-z0-9_]+)['"]\s*\)""")
+SQL_CREATE_TABLE_RE = re.compile(
+    r"""CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[A-Za-z0-9_]+\.)?([A-Za-z0-9_]+)""",
+    re.IGNORECASE,
+)
+
+
+def _load_js_alias_prefixes(
+    normalized: NormalizedRepository,
+    content_by_path: dict[str, str],
+    file_set: set[str],
+) -> dict[str, list[str]]:
+    """Extract JS/TS path alias prefixes from tsconfig/jsconfig or common defaults."""
+    aliases: dict[str, list[str]] = {}
+    for nf in normalized.files:
+        if nf.name.lower() in {"tsconfig.json", "jsconfig.json"}:
+            try:
+                cfg = json.loads(content_by_path.get(nf.path, "{}"))
+            except json.JSONDecodeError:
+                continue
+            paths = cfg.get("compilerOptions", {}).get("paths", {})
+            base_url = cfg.get("compilerOptions", {}).get("baseUrl", ".")
+            base_dir = "" if nf.directory == "." else nf.directory
+            resolved_base = posixpath.normpath(posixpath.join(base_dir, base_url))
+            if resolved_base == ".":
+                resolved_base = ""
+            if isinstance(paths, dict):
+                for key, targets in paths.items():
+                    if not isinstance(key, str) or not isinstance(targets, list):
+                        continue
+                    prefix = key.rstrip("*")
+                    mapped: list[str] = []
+                    for t in targets:
+                        if isinstance(t, str):
+                            clean_t = t.rstrip("*").lstrip("./")
+                            joined = posixpath.normpath(
+                                posixpath.join(resolved_base, clean_t)
+                            )
+                            mapped.append("" if joined == "." else joined.rstrip("/") + "/")
+                    if mapped:
+                        aliases[prefix] = mapped
+
+    if "@/" not in aliases and any(p.startswith("src/") for p in file_set):
+        aliases["@/"] = ["src/"]
+    return aliases
 
 
 def _normalize_pkg_name(specifier: str) -> str:
@@ -46,21 +94,33 @@ def _normalize_pkg_name(specifier: str) -> str:
 
 
 def _resolve_js_import(
-    source_dir: str, specifier: str, file_set: set[str]
+    source_dir: str,
+    specifier: str,
+    file_set: set[str],
+    alias_prefixes: dict[str, list[str]] | None = None,
 ) -> str | None:
+    candidate_bases: list[str] = []
     if specifier.startswith("./") or specifier.startswith("../"):
         base_dir = "" if source_dir == "." else source_dir
-        joined = posixpath.normpath(posixpath.join(base_dir, specifier))
+        candidate_bases.append(posixpath.normpath(posixpath.join(base_dir, specifier)))
     elif specifier.startswith("/"):
-        joined = specifier.lstrip("/")
-    else:
+        candidate_bases.append(specifier.lstrip("/"))
+    elif alias_prefixes:
+        for prefix, targets in alias_prefixes.items():
+            if specifier.startswith(prefix):
+                rest = specifier[len(prefix) :].lstrip("/")
+                for t in targets:
+                    candidate_bases.append(f"{t}{rest}")
+    if not candidate_bases:
         return None
 
-    candidates = [joined]
-    for ext in JS_EXTENSIONS:
-        candidates.append(f"{joined}{ext}")
-    for ext in (".js", ".jsx", ".ts", ".tsx"):
-        candidates.append(f"{joined}/index{ext}")
+    candidates: list[str] = []
+    for joined in candidate_bases:
+        candidates.append(joined)
+        for ext in JS_EXTENSIONS:
+            candidates.append(f"{joined}{ext}")
+        for ext in (".js", ".jsx", ".ts", ".tsx"):
+            candidates.append(f"{joined}/index{ext}")
 
     for candidate in candidates:
         if candidate in file_set:
@@ -322,16 +382,23 @@ def _detect_frontend_backend_connections(
     content_by_path: dict[str, str],
 ) -> list[FrontendBackendConnection]:
     backend_routes: dict[str, list[str]] = defaultdict(list)
+    sql_tables: dict[str, list[str]] = defaultdict(list)
 
     for nf in normalized.files:
+        content = content_by_path.get(nf.path, "")
+        if nf.extension.lower() == ".sql":
+            for table in SQL_CREATE_TABLE_RE.findall(content):
+                sql_tables[table.lower()].append(nf.path)
+
         if nf.role != "backend" or nf.category != "source":
             continue
-        content = content_by_path.get(nf.path, "")
         prefix_match = FASTAPI_PREFIX_RE.search(content)
         prefix = prefix_match.group(1).rstrip("/") if prefix_match else ""
         for route in FASTAPI_ROUTE_RE.findall(content):
             full_route = f"{prefix}{route}" if prefix else route
             backend_routes[full_route].append(nf.path)
+        for route in EXPRESS_ROUTE_RE.findall(content):
+            backend_routes[route].append(nf.path)
 
     connections: list[FrontendBackendConnection] = []
     seen: set[tuple[str, str]] = set()
@@ -373,6 +440,22 @@ def _detect_frontend_backend_connections(
                     )
                 )
 
+        for table_name in SUPABASE_TABLE_RE.findall(content):
+            hint = f"supabase:{table_name}"
+            if (nf.path, hint) in seen:
+                continue
+            seen.add((nf.path, hint))
+            matched_sql = sorted(set(sql_tables.get(table_name.lower(), [])))
+            connections.append(
+                FrontendBackendConnection(
+                    source_file=nf.path,
+                    target_hint=hint,
+                    matched_backend_files=matched_sql,
+                    confidence="verified" if matched_sql else "probable",
+                    evidence=[nf.path, *matched_sql],
+                )
+            )
+
     return connections
 
 
@@ -384,6 +467,7 @@ def analyze_repository_architecture(
     content_by_path = {ef.path: ef.content for ef in extracted_files}
     file_set = {nf.path for nf in normalized.files}
     search_roots = _python_search_roots(file_set)
+    alias_prefixes = _load_js_alias_prefixes(normalized, content_by_path, file_set)
 
     declared_by_pkg: dict[str, set[str]] = defaultdict(set)
     for dep in normalized.dependencies:
@@ -405,8 +489,11 @@ def analyze_repository_architecture(
                 raw_spec = match.group(1) or match.group(2)
                 if not raw_spec:
                     continue
-                if raw_spec.startswith(".") or raw_spec.startswith("/"):
-                    resolved = _resolve_js_import(nf.directory, raw_spec, file_set)
+                is_aliased = any(raw_spec.startswith(p) for p in alias_prefixes)
+                if raw_spec.startswith(".") or raw_spec.startswith("/") or is_aliased:
+                    resolved = _resolve_js_import(
+                        nf.directory, raw_spec, file_set, alias_prefixes=alias_prefixes
+                    )
                     if resolved:
                         internal_edges.append(
                             InternalImportEdge(

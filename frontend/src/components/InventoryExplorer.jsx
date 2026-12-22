@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useWorkspaceContext } from "../context/WorkspaceContext";
 import { formatBytes } from "../utils/format";
 
 function buildDirectoryTree(directoryPaths) {
@@ -124,9 +125,25 @@ export function InventoryExplorer({
   selectedFile,
   onSelectFile,
 }) {
-  const [selectedDir, setSelectedDir] = useState("");
-  const [dirQuery, setDirQuery] = useState("");
-  const [expandedDirs, setExpandedDirs] = useState(() => {
+  const { state, activeSlice, updateRepositorySlice } = useWorkspaceContext();
+  const sliceRepoId = state.activeRepositoryId;
+  const explorer = activeSlice?.explorer || {
+    selectedDir: "",
+    dirQuery: "",
+    expandedDirs: null,
+    fileQuery: "",
+    activeCategory: "all",
+  };
+
+  const selectedDir = explorer.selectedDir || "";
+  const dirQuery = explorer.dirQuery || "";
+  const fileQuery = explorer.fileQuery || "";
+  const activeCategory = explorer.activeCategory || "all";
+
+  const expandedDirs = useMemo(() => {
+    if (Array.isArray(explorer.expandedDirs)) {
+      return new Set(explorer.expandedDirs);
+    }
     const initial = new Set();
     for (const dir of directoryStructure || []) {
       if (!dir.includes("/")) {
@@ -134,9 +151,20 @@ export function InventoryExplorer({
       }
     }
     return initial;
-  });
-  const [fileQuery, setFileQuery] = useState("");
-  const [activeCategory, setActiveCategory] = useState("all");
+  }, [explorer.expandedDirs, directoryStructure]);
+
+  const patchExplorer = (patch) => {
+    if (!sliceRepoId) {
+      return;
+    }
+    updateRepositorySlice(sliceRepoId, {
+      explorer: {
+        ...explorer,
+        ...patch,
+      },
+    });
+  };
+
   const [copied, setCopied] = useState(false);
 
   const visibleDirPaths = useMemo(() => {
@@ -210,23 +238,21 @@ export function InventoryExplorer({
   }, [extractedFiles, selectedDir, activeCategory, fileQuery, categoryByPath]);
 
   const toggleExpand = (dirPath) => {
-    setExpandedDirs((prev) => {
-      const next = new Set(prev);
-      if (next.has(dirPath)) {
-        next.delete(dirPath);
-      } else {
-        next.add(dirPath);
-      }
-      return next;
-    });
+    const next = new Set(expandedDirs);
+    if (next.has(dirPath)) {
+      next.delete(dirPath);
+    } else {
+      next.add(dirPath);
+    }
+    patchExplorer({ expandedDirs: [...next] });
   };
 
   const expandAllDirs = () => {
-    setExpandedDirs(new Set(directoryStructure || []));
+    patchExplorer({ expandedDirs: [...(directoryStructure || [])] });
   };
 
   const collapseAllDirs = () => {
-    setExpandedDirs(new Set());
+    patchExplorer({ expandedDirs: [] });
   };
 
   const handleCopyCode = async () => {
@@ -269,7 +295,7 @@ export function InventoryExplorer({
                 type="button"
                 className="ide-icon-btn"
                 title="Show all files"
-                onClick={() => setSelectedDir("")}
+                onClick={() => patchExplorer({ selectedDir: "" })}
               >
                 All
               </button>
@@ -300,7 +326,7 @@ export function InventoryExplorer({
             type="search"
             className="ui-input ide-subsearch"
             value={dirQuery}
-            onChange={(e) => setDirQuery(e.target.value)}
+            onChange={(e) => patchExplorer({ dirQuery: e.target.value })}
             placeholder="Search directories..."
             aria-label="Search directories"
           />
@@ -312,7 +338,7 @@ export function InventoryExplorer({
             className={`ide-tree-root-btn${
               selectedDir === "" ? " ide-tree-row-active" : ""
             }`}
-            onClick={() => setSelectedDir("")}
+            onClick={() => patchExplorer({ selectedDir: "" })}
           >
             All files ({(extractedFiles || []).length})
           </button>
@@ -326,7 +352,7 @@ export function InventoryExplorer({
                   selectedDir={selectedDir}
                   expandedDirs={expandedDirs}
                   onToggleExpand={toggleExpand}
-                  onSelectDir={setSelectedDir}
+                  onSelectDir={(dir) => patchExplorer({ selectedDir: dir })}
                 />
               ))}
             </ul>
@@ -350,7 +376,7 @@ export function InventoryExplorer({
             type="search"
             className="ui-input ide-subsearch"
             value={fileQuery}
-            onChange={(e) => setFileQuery(e.target.value)}
+            onChange={(e) => patchExplorer({ fileQuery: e.target.value })}
             placeholder={`Filter files... (${filteredFiles.length})`}
             aria-label="Filter extracted files"
           />
@@ -363,7 +389,7 @@ export function InventoryExplorer({
                   className={`ide-pill${
                     activeCategory === pill.id ? " ide-pill-active" : ""
                   }`}
-                  onClick={() => setActiveCategory(pill.id)}
+                  onClick={() => patchExplorer({ activeCategory: pill.id })}
                 >
                   {pill.label}
                 </button>

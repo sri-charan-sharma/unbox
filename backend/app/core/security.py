@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import secrets
 import time
 
+from app.core.database import SQLiteDatabase, db as default_db
 from app.models.auth import GitHubUserProfile
 
 
@@ -53,39 +54,48 @@ class OAuthStateStore:
 
 
 class SessionStore:
-    """In-memory server-side session store."""
+    """SQLite-backed server-side session store."""
 
-    def __init__(self, ttl_seconds: int = 86400) -> None:
+    def __init__(
+        self, ttl_seconds: int = 86400, database: SQLiteDatabase | None = None
+    ) -> None:
         self._ttl_seconds = ttl_seconds
-        self._sessions: dict[str, SessionData] = {}
+        self._db = database or default_db
 
     def create_session(self, user: GitHubUserProfile, github_access_token: str) -> str:
         self._purge_expired()
         session_id = secrets.token_urlsafe(32)
-        self._sessions[session_id] = SessionData(
-            user=user,
-            github_access_token=github_access_token,
-            expires_at=time.time() + self._ttl_seconds,
+        expires_at = time.time() + self._ttl_seconds
+        self._db.execute(
+            """
+            INSERT INTO sessions (session_id, user_json, github_access_token, expires_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (session_id, user.model_dump_json(), github_access_token, expires_at),
         )
         return session_id
 
     def get_session(self, session_id: str | None) -> SessionData | None:
         if not session_id:
             return None
-        session = self._sessions.get(session_id)
-        if session is None:
+        row = self._db.fetch_one(
+            "SELECT user_json, github_access_token, expires_at FROM sessions WHERE session_id = ?",
+            (session_id,),
+        )
+        if row is None:
             return None
-        if session.expires_at < time.time():
-            self._sessions.pop(session_id, None)
+        if float(row["expires_at"]) < time.time():
+            self.delete_session(session_id)
             return None
-        return session
+        return SessionData(
+            user=GitHubUserProfile.model_validate_json(row["user_json"]),
+            github_access_token=row["github_access_token"],
+            expires_at=float(row["expires_at"]),
+        )
 
     def delete_session(self, session_id: str | None) -> None:
         if session_id:
-            self._sessions.pop(session_id, None)
+            self._db.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
 
     def _purge_expired(self) -> None:
-        now = time.time()
-        expired = [sid for sid, data in self._sessions.items() if data.expires_at < now]
-        for sid in expired:
-            del self._sessions[sid]
+        self._db.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))

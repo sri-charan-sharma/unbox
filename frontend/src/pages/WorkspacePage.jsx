@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { CodebaseQA } from "../components/CodebaseQA";
+import { InterviewPrep } from "../components/InterviewPrep";
 import { InventoryExplorer } from "../components/InventoryExplorer";
 import { LearningPath } from "../components/LearningPath";
+import { useWorkspaceContext } from "../context/WorkspaceContext";
 import { Badge } from "../components/ui/Badge";
 import { Card, StatCard } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -48,8 +50,21 @@ export function WorkspacePage({
   onSelectFile,
   onOpenFilePreview,
 }) {
-  const [depQuery, setDepQuery] = useState("");
+  const { state, activeSlice, updateRepositorySlice } = useWorkspaceContext();
+  const depQuery = activeSlice?.explorer?.depQuery || "";
   const [fallbackTab, setFallbackTab] = useState("files");
+
+  const setDepQuery = (nextQuery) => {
+    if (!state.activeRepositoryId) {
+      return;
+    }
+    updateRepositorySlice(state.activeRepositoryId, {
+      explorer: {
+        ...(activeSlice?.explorer || {}),
+        depQuery: nextQuery,
+      },
+    });
+  };
 
   const dependencies = useMemo(
     () => ingestResult?.normalized?.dependencies || [],
@@ -80,6 +95,9 @@ export function WorkspacePage({
   const skippedOversized = ingestResult.files_skipped_oversized || 0;
   const skippedEncoding = ingestResult.files_skipped_encoding || 0;
   const skippedTotal = skippedOversized + skippedEncoding;
+  const repoId =
+    ingestResult.repository_id ||
+    `${ingestResult.repository}@${ingestResult.branch || "main"}`;
   const currentTab = inventoryTab || fallbackTab;
   const selectTab = (tab) => {
     setFallbackTab(tab);
@@ -475,19 +493,28 @@ export function WorkspacePage({
         </div>
       )}
 
-      {activeView === "qa" && ingestResult.repository_id && (
+      {activeView === "qa" && (
         <CodebaseQA
-          key={`qa-${ingestResult.repository_id}`}
-          repositoryId={ingestResult.repository_id}
+          key={`qa-${repoId}`}
+          repositoryId={repoId}
           extractedFiles={ingestResult.extracted_files}
           onSelectFile={onOpenFilePreview}
         />
       )}
 
-      {activeView === "learning" && ingestResult.repository_id && (
+      {activeView === "learning" && (
         <LearningPath
-          key={`lp-${ingestResult.repository_id}`}
-          repositoryId={ingestResult.repository_id}
+          key={`lp-${repoId}`}
+          repositoryId={repoId}
+          extractedFiles={ingestResult.extracted_files}
+          onSelectFile={onOpenFilePreview}
+        />
+      )}
+
+      {activeView === "interview" && (
+        <InterviewPrep
+          key={`int-${repoId}`}
+          repositoryId={repoId}
           extractedFiles={ingestResult.extracted_files}
           onSelectFile={onOpenFilePreview}
         />

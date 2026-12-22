@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useWorkspaceContext } from "../context/WorkspaceContext";
 import { askRepositoryQuestion } from "../services/api";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -10,11 +11,25 @@ const STARTER_QUESTIONS = [
   "How does the frontend communicate with the backend?",
 ];
 
+const DEFAULT_QA_STATE = { question: "", turns: [] };
+
 export function CodebaseQA({ repositoryId, extractedFiles, onSelectFile }) {
-  const [question, setQuestion] = useState("");
+  const { state, activeSlice, updateRepositorySlice } = useWorkspaceContext();
+  const sliceRepoId = state.activeRepositoryId || repositoryId;
+  const qa = activeSlice?.qa || DEFAULT_QA_STATE;
+  const { question, turns } = qa;
+
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState(null);
-  const [turns, setTurns] = useState([]);
+
+  const patchQA = (patch) => {
+    updateRepositorySlice(sliceRepoId, {
+      qa: {
+        ...qa,
+        ...patch,
+      },
+    });
+  };
 
   const fileMap = new Map(
     (extractedFiles || []).map((file) => [file.path, file])
@@ -38,8 +53,10 @@ export function CodebaseQA({ repositoryId, extractedFiles, onSelectFile }) {
         question: trimmed,
         history: historyPayload,
       });
-      setTurns((prev) => [...prev, result]);
-      setQuestion("");
+      patchQA({
+        turns: [...turns, result],
+        question: "",
+      });
     } catch (err) {
       setAskError(err.message || "Unable to answer question.");
     } finally {
@@ -68,7 +85,7 @@ export function CodebaseQA({ repositoryId, extractedFiles, onSelectFile }) {
               variant="ghost"
               size="sm"
               disabled={asking}
-              onClick={() => setTurns([])}
+              onClick={() => patchQA({ turns: [] })}
             >
               Clear Thread
             </Button>
@@ -96,7 +113,7 @@ export function CodebaseQA({ repositoryId, extractedFiles, onSelectFile }) {
           type="text"
           className="ui-input qa-input"
           value={question}
-          onChange={(e) => setQuestion(e.target.value)}
+          onChange={(e) => patchQA({ question: e.target.value })}
           placeholder="Ask about architecture, files, features, or dependencies..."
           aria-label="Ask a question about this repository"
           disabled={asking}

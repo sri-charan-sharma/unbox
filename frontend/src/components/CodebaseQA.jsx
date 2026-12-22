@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { motion } from "motion/react";
 import { useWorkspaceContext } from "../context/WorkspaceContext";
+import { slideUpVariants } from "../motion/presets";
 import { askRepositoryQuestion } from "../services/api";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -142,7 +144,13 @@ export function CodebaseQA({ repositoryId, extractedFiles, onSelectFile }) {
       {turns.length > 0 && (
         <div className="qa-thread">
           {turns.map((turn, idx) => (
-            <article key={idx} className="qa-turn">
+            <motion.article
+              key={idx}
+              variants={slideUpVariants}
+              initial="hidden"
+              animate="visible"
+              className="qa-turn"
+            >
               <div className="qa-turn-header">
                 <strong>Q: {turn.question}</strong>
                 <Badge variant="neutral">Confidence: {turn.confidence}</Badge>
@@ -211,7 +219,7 @@ export function CodebaseQA({ repositoryId, extractedFiles, onSelectFile }) {
                   )}
                 </div>
               )}
-            </article>
+            </motion.article>
           ))}
         </div>
       )}

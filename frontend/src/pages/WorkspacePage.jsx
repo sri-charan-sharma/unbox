@@ -7,6 +7,7 @@ import { useWorkspaceContext } from "../context/WorkspaceContext";
 import { Badge } from "../components/ui/Badge";
 import { Card, StatCard } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
+import { PageTransition } from "../motion/MotionPrimitives";
 import { formatBytes } from "../utils/format";
 
 function DistributionPanel({ title, entries }) {
@@ -196,19 +197,20 @@ export function WorkspacePage({
             </button>
           </div>
 
-          {currentTab === "files" && (
-            <InventoryExplorer
-              repository={ingestResult.repository}
-              branch={ingestResult.branch}
-              directoryStructure={ingestResult.directory_structure}
-              extractedFiles={ingestResult.extracted_files}
-              normalizedFiles={ingestResult.normalized?.files}
-              selectedFile={selectedFile}
-              onSelectFile={onSelectFile}
-            />
-          )}
+          <PageTransition transitionKey={currentTab}>
+            {currentTab === "files" && (
+              <InventoryExplorer
+                repository={ingestResult.repository}
+                branch={ingestResult.branch}
+                directoryStructure={ingestResult.directory_structure}
+                extractedFiles={ingestResult.extracted_files}
+                normalizedFiles={ingestResult.normalized?.files}
+                selectedFile={selectedFile}
+                onSelectFile={onSelectFile}
+              />
+            )}
 
-          {currentTab === "overview" && (
+            {currentTab === "overview" && (
             <Card>
               <div className="card-header-row">
                 <h3 className="card-heading">Content Normalization</h3>
@@ -303,6 +305,7 @@ export function WorkspacePage({
               )}
             </Card>
           )}
+          </PageTransition>
         </div>
       )}
 

@@ -63,6 +63,16 @@ export async function fetchRepositories({ page = 1, perPage = 20 } = {}) {
   return response.json();
 }
 
+export async function fetchIngestedRepositories() {
+  const response = await fetch(`${API_BASE_URL}/api/repos/ingested`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    throw new Error("Failed to load ingested repositories.");
+  }
+  return response.json();
+}
+
 export async function ingestRepository({ owner, name, defaultBranch }) {
   const response = await fetch(`${API_BASE_URL}/api/repos/ingest`, {
     method: "POST",

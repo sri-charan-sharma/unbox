@@ -9,6 +9,7 @@ function getVerdictBadge(verdict) {
 }
 
 export function InterviewSummary({
+  difficulty,
   questions,
   evaluationsByQuestionId,
   averageScore,
@@ -34,7 +35,7 @@ export function InterviewSummary({
             Back to Lobby
           </Button>
           <Button variant="primary" size="sm" onClick={onRestartInterview}>
-            New Interview
+            Retry ({difficulty})
           </Button>
         </div>
       </div>

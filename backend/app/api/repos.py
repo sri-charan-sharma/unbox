@@ -16,6 +16,19 @@ from app.services.repo_ingestion_service import RepoIngestionError, ingest_repos
 router = APIRouter(prefix="/api/repos", tags=["repos"])
 
 
+@router.get("/ingested", response_model=list[RepoIngestResponse])
+def list_ingested_repos(request: Request) -> list[RepoIngestResponse]:
+    """Return previously ingested repositories for the authenticated user."""
+    session_id = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    session = session_store.get_session(session_id)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to list ingested repositories.",
+        )
+    return repo_context_store.list_user_repositories(session.user.id)
+
+
 @router.post("/ingest", response_model=RepoIngestResponse)
 async def ingest_repo(
     payload: RepoIngestRequest,

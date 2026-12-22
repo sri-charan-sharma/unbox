@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useWorkspaceContext } from "../context/WorkspaceContext";
+import { CollapsibleSection, PageTransition } from "../motion/MotionPrimitives";
 import {
   deleteSavedLearningPath,
   fetchSavedLearningPaths,
@@ -413,69 +414,75 @@ export function LearningPath({ repositoryId, extractedFiles, onSelectFile }) {
 
       {learningPath && (
         <div className="page-stack">
-          {showConcepts &&
-            learningPath.concepts &&
-            learningPath.concepts.length > 0 && (
-              <Card>
-                <h4 className="sub-heading">
-                  Concept &amp; Prerequisite Progression
-                </h4>
-                <div className="lp-concept-track">
-                  {learningPath.concepts.map((concept, idx) => (
-                    <div key={concept.id} className="lp-concept-node">
-                      <Badge variant="neutral">
-                        {idx + 1}. {concept.category}
-                      </Badge>
-                      <strong>{concept.name}</strong>
-                      {concept.prerequisites.length > 0 && (
-                        <span className="muted-meta">
-                          Requires: {concept.prerequisites.join(", ")}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </Card>
+          <CollapsibleSection
+            isOpen={Boolean(
+              showConcepts &&
+                learningPath.concepts &&
+                learningPath.concepts.length > 0
             )}
+          >
+            <Card>
+              <h4 className="sub-heading">
+                Concept &amp; Prerequisite Progression
+              </h4>
+              <div className="lp-concept-track">
+                {(learningPath.concepts || []).map((concept, idx) => (
+                  <div key={concept.id} className="lp-concept-node">
+                    <Badge variant="neutral">
+                      {idx + 1}. {concept.category}
+                    </Badge>
+                    <strong>{concept.name}</strong>
+                    {concept.prerequisites.length > 0 && (
+                      <span className="muted-meta">
+                        Requires: {concept.prerequisites.join(", ")}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </CollapsibleSection>
 
-          {viewMode === "map" ? (
-            <LearningMap
-              modules={learningPath.modules}
-              concepts={learningPath.concepts}
-              unlockedSet={unlockedSet}
-              completedSet={completedSet}
-              activeLessonId={activeLessonId}
-              selectedModuleId={selectedModuleId}
-              onSelectModule={(modId) =>
-                patchLearning({ selectedModuleId: modId })
-              }
-              onOpenModule={handleOpenModule}
-              fileMap={fileMap}
-              onSelectFile={onSelectFile}
-            />
-          ) : (
-            <LessonWorkspace
-              module={activeModule}
-              activeLesson={activeLesson}
-              activeLessonId={activeLessonId}
-              lessonTab={lessonTab}
-              onSelectLessonTab={(tab) => patchLearning({ lessonTab: tab })}
-              onSelectLesson={handleSelectLesson}
-              onBackToMap={() => patchLearning({ viewMode: "map" })}
-              unlockedSet={unlockedSet}
-              completedSet={completedSet}
-              fileMap={fileMap}
-              onSelectFile={onSelectFile}
-              answers={answers}
-              onChangeAnswer={(qId, oIdx) =>
-                patchLearning({ answers: { ...answers, [qId]: oIdx } })
-              }
-              onSubmitCheck={handleSubmitCheck}
-              checking={checking}
-              checkResult={checkResult}
-              checkError={checkError}
-            />
-          )}
+          <PageTransition transitionKey={viewMode}>
+            {viewMode === "map" ? (
+              <LearningMap
+                modules={learningPath.modules}
+                concepts={learningPath.concepts}
+                unlockedSet={unlockedSet}
+                completedSet={completedSet}
+                activeLessonId={activeLessonId}
+                selectedModuleId={selectedModuleId}
+                onSelectModule={(modId) =>
+                  patchLearning({ selectedModuleId: modId })
+                }
+                onOpenModule={handleOpenModule}
+                fileMap={fileMap}
+                onSelectFile={onSelectFile}
+              />
+            ) : (
+              <LessonWorkspace
+                module={activeModule}
+                activeLesson={activeLesson}
+                activeLessonId={activeLessonId}
+                lessonTab={lessonTab}
+                onSelectLessonTab={(tab) => patchLearning({ lessonTab: tab })}
+                onSelectLesson={handleSelectLesson}
+                onBackToMap={() => patchLearning({ viewMode: "map" })}
+                unlockedSet={unlockedSet}
+                completedSet={completedSet}
+                fileMap={fileMap}
+                onSelectFile={onSelectFile}
+                answers={answers}
+                onChangeAnswer={(qId, oIdx) =>
+                  patchLearning({ answers: { ...answers, [qId]: oIdx } })
+                }
+                onSubmitCheck={handleSubmitCheck}
+                checking={checking}
+                checkResult={checkResult}
+                checkError={checkError}
+              />
+            )}
+          </PageTransition>
         </div>
       )}
     </div>

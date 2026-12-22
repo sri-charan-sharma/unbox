@@ -45,6 +45,7 @@ export function createEmptyRepositorySlice(repositoryId) {
       difficulty: "intermediate",
       questions: [],
       currentIndex: 0,
+      maxReachedIndex: 0,
       showSummary: false,
       draftsByQuestionId: {},
       evaluationsByQuestionId: {},

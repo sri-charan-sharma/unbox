@@ -50,6 +50,13 @@ class RepoContextStore:
             return None
         return RepoIngestResponse.model_validate_json(row["payload_json"])
 
+    def list_user_repositories(self, user_id: int) -> list[RepoIngestResponse]:
+        rows = self._db.fetch_all(
+            "SELECT payload_json FROM ingested_repos WHERE user_id = ? ORDER BY updated_at DESC",
+            (user_id,),
+        )
+        return [RepoIngestResponse.model_validate_json(r["payload_json"]) for r in rows]
+
     def save_learning_path(
         self,
         user_id: int,

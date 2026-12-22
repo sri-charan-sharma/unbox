@@ -1,7 +1,13 @@
+import { AnimatePresence, motion } from "motion/react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
+import {
+  slideDownVariants,
+  staggerContainerVariants,
+  staggerItemVariants,
+} from "../motion/presets";
 
 export function RepositoriesPage({
   authenticated,
@@ -62,30 +68,40 @@ export function RepositoriesPage({
         }
       />
 
-      {selectedRepo && (
-        <Card className="selected-repo-bar" role="status">
-          <div className="selected-repo-meta">
-            <div>
-              <span className="selected-repo-label">Selected Repository</span>
-              <div className="selected-repo-title">
-                <strong>{selectedRepo.full_name}</strong>
-                {selectedRepo.default_branch && (
-                  <Badge variant="neutral">
-                    {selectedRepo.default_branch}
-                  </Badge>
-                )}
-              </div>
-            </div>
-          </div>
-          <Button
-            variant="primary"
-            onClick={() => onIngest(selectedRepo)}
-            disabled={ingesting}
+      <AnimatePresence>
+        {selectedRepo && (
+          <motion.div
+            key="selected-repo-bar"
+            variants={slideDownVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
           >
-            {ingesting ? "Ingesting Repository..." : "Ingest Repository"}
-          </Button>
-        </Card>
-      )}
+            <Card className="selected-repo-bar" role="status">
+              <div className="selected-repo-meta">
+                <div>
+                  <span className="selected-repo-label">Selected Repository</span>
+                  <div className="selected-repo-title">
+                    <strong>{selectedRepo.full_name}</strong>
+                    {selectedRepo.default_branch && (
+                      <Badge variant="neutral">
+                        {selectedRepo.default_branch}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <Button
+                variant="primary"
+                onClick={() => onIngest(selectedRepo)}
+                disabled={ingesting}
+              >
+                {ingesting ? "Ingesting Repository..." : "Ingest Repository"}
+              </Button>
+            </Card>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {ingesting && (
         <Card className="status-banner">
@@ -122,14 +138,19 @@ export function RepositoriesPage({
           </p>
         </Card>
       ) : (
-        <div className="repo-grid">
+        <motion.div
+          className="repo-grid"
+          variants={staggerContainerVariants}
+          initial="hidden"
+          animate="visible"
+        >
           {repositories.map((repo) => {
             const isSelected = selectedRepo?.id === repo.id;
             return (
-              <Card
-                key={repo.id}
-                className={`repo-card${isSelected ? " repo-card-selected" : ""}`}
-              >
+              <motion.div key={repo.id} variants={staggerItemVariants}>
+                <Card
+                  className={`repo-card${isSelected ? " repo-card-selected" : ""}`}
+                >
                 <div className="repo-card-top">
                   <h3 className="repo-name">{repo.name}</h3>
                   <Badge variant={repo.private ? "warning" : "neutral"}>
@@ -153,10 +174,11 @@ export function RepositoriesPage({
                     {isSelected ? "Selected" : "Select Repository"}
                   </Button>
                 </div>
-              </Card>
+                </Card>
+              </motion.div>
             );
           })}
-        </div>
+        </motion.div>
       )}
 
       {!loading && !error && (hasPrev || hasNext) && (

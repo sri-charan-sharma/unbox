@@ -76,8 +76,9 @@ export function InterviewLanding({
                 <button
                   key={item.value}
                   type="button"
+                  role="radio"
                   disabled={generating}
-                  aria-pressed={isSelected}
+                  aria-checked={isSelected}
                   onClick={() => onSelectDifficulty(item.value)}
                   className={`int-diff-card${
                     isSelected ? " int-diff-card-active" : ""
